@@ -17,17 +17,17 @@ To install jail.nix using flakes, add jail.nix to your flake inputs:
 }
 ```
 
-### callPackage
+### Non-flakes
 
 To install jail.nix using a different dependency manager like
-[niv](https://github.com/nmattia/niv), you can use `pkgs.callPackage`:
+[niv](https://github.com/nmattia/niv), you can use the following snippet:
 
 ```nix
 let
   sources = import ./nix/sources.nix;
   pkgs = import sources.nixpkgs {};
-  jail-nix = pkgs.callPackage sources."jail.nix" {};
-  jail = jail-nix.init pkgs;
+  jail-nix = import sources."jail.nix" {};
+  jail = jail-nix.lib.init pkgs;
 in
   # ...
 ```
@@ -105,6 +105,8 @@ optionally be passed into `mkOverlay` attribute set as well.
 Example:
 
 ```nix
+sources = import ./nix/sources.nix;
+jail-nix = import sources."jail.nix" { };
 jailOverlay = final: prev: jail-nix.lib.mkOverlay {
   inherit final prev;
   packages = combinators: with combinators; {
@@ -112,7 +114,7 @@ jailOverlay = final: prev: jail-nix.lib.mkOverlay {
     firefox = [ network gui gpu ];
   };
 };
-pkgs = import nixpkgs {
+pkgs = import sources.nixpkgs {
   system = "x86_64-linux";
   overlays = [ jailOverlay ];
 };
