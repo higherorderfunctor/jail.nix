@@ -1,1 +1,1 @@
-_: import ./lib
+_: { lib = import ./lib; }
