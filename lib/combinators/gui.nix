@@ -38,6 +38,6 @@ in
     (try-fwd-env "XCURSOR_THEME")
     (try-fwd-env "XCURSOR_PATH")
     (try-fwd-env "XCURSOR_SIZE")
-    (readonly-paths-from-var "XCURSOR_PATH" " ")
+    (readonly-paths-from-var "XCURSOR_PATH" ":")
   ];
 }
