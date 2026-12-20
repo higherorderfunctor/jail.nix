@@ -160,7 +160,11 @@ runNixDrvWithinVm vmConfig nixDrvExpr = do
                 system.stateVersion = "25.05";
                 virtualisation.vmVariant.virtualisation = {
                   graphics = false;
-                  sharedDirectories.testOutput = { source = #{toNixString testDir}; target = #{toNixString testDir}; };
+                  sharedDirectories.testOutput = {
+                    source = #{toNixString testDir};
+                    target = #{toNixString testDir};
+                    writable = true;
+                  };
 
                 };
                 systemd.services.run-jail-nix-vm-test = {
@@ -175,10 +179,10 @@ runNixDrvWithinVm vmConfig nixDrvExpr = do
                     jail = jail-nix.extend { inherit pkgs; suppressExperimentalWarnings = true; };
                     testToRun = #{nixDrvExpr};
                   in ''
+                    trap 'shutdown now' EXIT
                     (
                       ${lib.getExe testToRun} || echo 'Test failed'
                     ) >${#{toNixString testOutputFilePath}} 2>&1
-                    shutdown now
                   '';
                   serviceConfig.type = "oneshot";
                 };
