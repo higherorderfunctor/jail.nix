@@ -21,6 +21,8 @@ tasks:
       if [ -e ~/.config/cachix/cachix.dhall ]; then
         cachix push jailnix result-website
       fi
+  - gc: |
+      nix store gc -v
   - run-tests: |
       cd jail.nix
       if [ -e ~/.config/cachix/cachix.dhall ]; then
