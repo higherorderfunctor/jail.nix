@@ -2,7 +2,7 @@
 let
   inherit (combinators)
     compose
-    jail-to-host-channel
+    run-on-host
     set-env
     ;
 in
@@ -19,10 +19,10 @@ in
     Only URLs beginning with `http(s)://` will be forwarded.
   '';
   impl = compose [
-    (set-env "BROWSER" "browserchannel")
-    (jail-to-host-channel "browserchannel" ''
+    (set-env "BROWSER" "browser-on-host")
+    (run-on-host "browser-on-host" ''
       if [[ "$1" =~ ^https://|^http:// ]]; then
-        "$BROWSER" "$1"
+        "$BROWSER" "$1" </dev/null >/dev/null 2>&1
       fi
     '')
   ];

@@ -546,6 +546,102 @@ spec = parallel $ inTestM $ do
       |]
         `shouldOutput` "/test-from-post-reset-jail-permissions\n"
 
+  describe "run-on-host" $ do
+    it "calls a script on the outside of the jail with an argument and returns its stdout" $ do
+      tmpDir <- getTestDir
+      liftIO $ writeFile (tmpDir </> "secret") "hunter2"
+      [i|
+        jail "test" (sh ''get-sha1 "#{tmpDir </> "secret"}"'') (c: [
+          (c.run-on-host "get-sha1" ''
+            echo "this runs outside of the jail"
+            sha1sum < "$1"
+          '')
+        ])
+      |]
+        `shouldOutput` "this runs outside of the jail\nf3bbbd66a63d4bf1747940578ec3d0103530e21d  -\n"
+
+    it "supports passing multiple argv correctly" $ do
+      [i|
+        jail "test" (sh ''host-echo 1 "2 3" "4'5" '6\\7' '') (c: [
+          (c.run-on-host "host-echo" ''
+            printf "arg: %s\n" "$@"
+          '')
+        ])
+      |]
+        `shouldOutput` unindent
+          [i|
+              arg: 1
+              arg: 2 3
+              arg: 4'5
+              arg: 6\\7
+          |]
+
+    it "handles simultaneous long running calls" $ do
+      [i|
+        jail "test" (sh ''
+          echo-sleep A &
+          sleep 0.5
+          echo-sleep B
+        '') (c: [
+          (c.run-on-host "echo-sleep" ''
+            echo "$1: first"
+            sleep 2
+            echo "$1: second"
+          '')
+        ])
+      |]
+        `shouldOutput` unindent
+          [i|
+            A: first
+            B: first
+            A: second
+            B: second
+          |]
+
+    it "forwards stdin" $ do
+      [i|
+        jail "test" (sh ''echo hello world | echo-stdin'') (c: [
+          (c.run-on-host "echo-stdin" ''
+            stdin=$(cat)
+            echo "stdin was $stdin"
+          '')
+        ])
+      |]
+        `shouldOutput` "stdin was hello world\n"
+
+    it "forwards stderr" $ do
+      [i|
+        jail "test" (sh ''
+          echo-stderr 2>stderr >/dev/null
+          cat stderr
+        '') (c: [
+          (c.run-on-host "echo-stderr" ''
+            echo "this is stderr" >&2
+          '')
+        ])
+      |]
+        `shouldOutput` "this is stderr\n"
+
+    it "forwards exit codes" $ do
+      [i|
+        jail "test" (sh ''exit-42 || echo "exit code: $?"'') (c: [
+          (c.run-on-host "exit-42" ''
+            exit 42
+          '')
+        ])
+      |]
+        `shouldOutput` "exit code: 42\n"
+
+    it "forwards binary data unmodified" $ do
+      [i|
+        jail "test" (sh ''printf 'a\\0b\\n\\0' | host-cat | od -An -tx1'') (c: [
+          (c.run-on-host "host-cat" ''
+            cat
+          '')
+        ])
+      |]
+        `shouldOutput` " 61 00 62 0a 00\n"
+
   describe "runtime-deep-ro-bind" $ do
     it "follows multiple layers of symlinks that aren't in the nix store" $ do
       tmpDir <- getTestDir

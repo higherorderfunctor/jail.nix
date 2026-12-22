@@ -1,4 +1,9 @@
-{ combinators, pkgs, ... }:
+{
+  combinators,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (combinators)
     add-cleanup
@@ -11,8 +16,20 @@ let
     ;
 in
 {
+  deprecated = true;
   sig = "String -> String -> Combinator";
   doc = ''
+    **This combinator has been deprecated in favor of [run-on-host](#run-on-host).**
+
+    [run-on-host](#run-on-host) is a refactored version of this combinator that
+    correctly handles simultaneous calls, forwarding stdin/stdout/stderr, and
+    using arbitrary binary names.
+
+    With `run-on-host`, the jail now has full access to stdin/stdout/stderr
+    where it only had stdout before, so redirect these streams if desirable.
+
+    ---
+
     Allows programs in the jail to execute and pass messages to a
     specific handler that runs outside of the jail.
 
@@ -50,49 +67,53 @@ in
     let
       varPrefix = "J2H_CHAN_${pkgs.lib.toUpper jailTxName}";
     in
-    include-once "jail-to-host-channel-${jailTxName}" (compose [
-      (add-runtime ''
-        # Set up jail-to-host channel "${jailTxName}"
-        ${varPrefix}_TMP=$(mktemp -d)
-        mkfifo "''$${varPrefix}_TMP/fifo"
-        (
-          while true; do
-            mapfile -d "" -t ARGS < "''$${varPrefix}_TMP/fifo"
-            ${
-              pkgs.lib.getExe (
-                pkgs.writeShellApplication {
-                  name = "${jailTxName}-host-rx-handler";
-                  text = hostRxHandler;
-                }
-              )
-            } "''${ARGS[@]}" > "''$${varPrefix}_TMP/fifo" || break
-          done
-        ) &
-        ${varPrefix}_RX_PID=$!
-      '')
-      (add-cleanup ''
-        kill "''$${varPrefix}_RX_PID"
-        rm -rf "''$${varPrefix}_TMP"
-      '')
-      (ro-bind (noescape "\"\$${varPrefix}_TMP/fifo\"") "/run/j2hc-${jailTxName}")
-      (add-pkg-deps [
-        (pkgs.writeShellApplication {
-          name = jailTxName;
-          runtimeInputs = [ pkgs.util-linux ];
-          text = ''
-            flock /run/j2hc.lock ${
-              pkgs.lib.getExe (
-                pkgs.writeShellApplication {
-                  name = "${jailTxName}-locked";
-                  text = ''
-                    printf '%s\0' "$@" > /run/j2hc-${jailTxName}
-                    echo "$(< /run/j2hc-${jailTxName})"
-                  '';
-                }
-              )
-            } "$@"
-          '';
-        })
-      ])
-    ]);
+    lib.warn
+      "jail-to-host-channel has been deprecated in favor of run-on-host. Please see the docs for details"
+      (
+        include-once "jail-to-host-channel-${jailTxName}" (compose [
+          (add-runtime ''
+            # Set up jail-to-host channel "${jailTxName}"
+            ${varPrefix}_TMP=$(mktemp -d)
+            mkfifo "''$${varPrefix}_TMP/fifo"
+            (
+              while true; do
+                mapfile -d "" -t ARGS < "''$${varPrefix}_TMP/fifo"
+                ${
+                  pkgs.lib.getExe (
+                    pkgs.writeShellApplication {
+                      name = "${jailTxName}-host-rx-handler";
+                      text = hostRxHandler;
+                    }
+                  )
+                } "''${ARGS[@]}" > "''$${varPrefix}_TMP/fifo" || break
+              done
+            ) &
+            ${varPrefix}_RX_PID=$!
+          '')
+          (add-cleanup ''
+            kill "''$${varPrefix}_RX_PID"
+            rm -rf "''$${varPrefix}_TMP"
+          '')
+          (ro-bind (noescape "\"\$${varPrefix}_TMP/fifo\"") "/run/j2hc-${jailTxName}")
+          (add-pkg-deps [
+            (pkgs.writeShellApplication {
+              name = jailTxName;
+              runtimeInputs = [ pkgs.util-linux ];
+              text = ''
+                flock /run/j2hc.lock ${
+                  pkgs.lib.getExe (
+                    pkgs.writeShellApplication {
+                      name = "${jailTxName}-locked";
+                      text = ''
+                        printf '%s\0' "$@" > /run/j2hc-${jailTxName}
+                        echo "$(< /run/j2hc-${jailTxName})"
+                      '';
+                    }
+                  )
+                } "$@"
+              '';
+            })
+          ])
+        ])
+      );
 }
