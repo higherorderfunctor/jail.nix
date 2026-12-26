@@ -1,5 +1,6 @@
 module JailSpec (spec) where
 
+import Data.String.Interpolate.Util
 import Test.Hspec
 import TestPrelude
 
@@ -200,3 +201,124 @@ spec = parallel $ inTestM $ do
             (c.write-text "/write/text/with/runtime/dep" "${dep}")
           ])
         |]
+
+  describe "jailing packages" $ do
+    it "jails all bins exposed by the package" $ do
+      [i|
+        let
+          pkgWithMultipleBins = pkgs.symlinkJoin {
+            name = "multi-bin";
+            paths = map (binName:
+              pkgs.writeShellApplication {
+                name = binName;
+                text = ''
+                  echo -n "in ${binName}: "
+                  cat /in-jail
+                '';
+              }
+            ) [ "foo" "bar" "baz" ];
+          };
+          jailed = jail.package pkgWithMultipleBins (c: [
+            (c.write-text "/in-jail" "ran in jail\n")
+          ]);
+        in sh ''
+          ${jailed}/bin/foo
+          ${jailed}/bin/bar
+          ${jailed}/bin/baz
+        ''
+      |]
+        `shouldOutput` unindent
+          [i|
+              in foo: ran in jail
+              in bar: ran in jail
+              in baz: ran in jail
+          |]
+
+    it "forwards meta.mainProgram" $ do
+      evalNixExpr
+        [i|
+          let
+            somePkg = pkgs.writeTextFile {
+              name = "foo";
+              executable = true;
+              destination = "/bin/bar";
+              text = "true";
+              meta.mainProgram = "bar";
+            };
+            jailed = jail.package somePkg [];
+          in jailed.meta.mainProgram
+        |]
+        `shouldReturnTestM` ("bar" :: String)
+
+    it "forwards man pages" $ do
+      [i|
+        let
+          somePkg = pkgs.runCommand "with-docs" { } ''
+            mkdir -p $out/bin $out/share/man/man1
+            printf '#!/bin/sh\ntrue\n' > $out/bin/foo
+            chmod +x $out/bin/foo
+            echo "foo man page" > $out/share/man/man1/foo.1
+          '';
+          jailed = jail.package somePkg [];
+        in sh ''
+          ${pkgs.coreutils}/bin/cat ${jailed}/share/man/man1/foo.1
+        ''
+      |]
+        `shouldOutput` "foo man page\n"
+
+    describe "overriding jailed packages" $ do
+      -- This is a nix expression of a package that exposes 3 binaries; each
+      -- prints out the value of an overridable `message`:
+      let overrideablePackage =
+            [i|
+              pkgs.callPackage (opts:
+                pkgs.symlinkJoin {
+                  name = "multi-bin";
+                  paths = map (binName:
+                    pkgs.writeShellApplication {
+                      name = binName;
+                      text = ''
+                        echo "in ${binName}:" ${lib.escapeShellArg opts.message}
+                      '';
+                    }
+                  ) [ "foo" "bar" "baz" ];
+                }
+              ) { message = "unchanged"; }
+            |]
+
+      it "successfully wraps overridable packages" $ do
+        [i|
+          let
+            somePkg = #{overrideablePackage};
+            jailed = jail.package somePkg [];
+          in sh ''
+            ${jailed}/bin/foo
+            ${jailed}/bin/bar
+            ${jailed}/bin/baz
+          ''
+        |]
+          `shouldOutput` unindent
+            [i|
+              in foo: unchanged
+              in bar: unchanged
+              in baz: unchanged
+            |]
+
+      it "forwards overrides to the underlying package" $ do
+        [i|
+          let
+            somePkg = #{overrideablePackage};
+            jailed = jail.package somePkg [];
+            overridden = jailed.override { message = "new message!"; };
+          in sh ''
+            ${overridden}/bin/foo
+            ${overridden}/bin/bar
+            ${overridden}/bin/baz
+          ''
+        |]
+          `shouldOutput` unindent
+            [i|
+              in foo: new message!
+              in bar: new message!
+              in baz: new message!
+            |]

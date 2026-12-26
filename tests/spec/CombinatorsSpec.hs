@@ -876,3 +876,127 @@ spec = parallel $ inTestM $ do
         ])
       |]
         `shouldOutput` "ok\n"
+
+  describe "wrap-entry" $ do
+    it "wraps the existing entry in the jail and correctly passes argv through" $ do
+      [i|
+        let
+          printArgs = lib.getExe (
+            sh ''
+              printf '(args:'
+              printf ' "%s"' "$@"
+              printf ')'
+            ''
+          );
+          jailed = jail "test" (sh ''echo "original $(${printArgs} "$@")"'') (c: [
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 1 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 1"
+            ''))
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 2 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 2"
+            ''))
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 3 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 3"
+            ''))
+          ]);
+        in
+          sh ''
+            ${lib.getExe jailed} "foo bar" baz
+          ''
+      |]
+        `shouldOutput` unindent
+          [i|
+            pre-entry 3 (args: "foo bar" "baz")
+            pre-entry 2 (args: "foo bar" "baz")
+            pre-entry 1 (args: "foo bar" "baz")
+            original (args: "foo bar" "baz")
+            post-entry 1
+            post-entry 2
+            post-entry 3
+          |]
+
+    it "runs the passed script within the jail" $ do
+      [i|
+        jail "test" (sh ''echo original'') (c: [
+          (c.wrap-entry (entry: ''
+            cat /in/jail
+            ${entry}
+          ''))
+          (c.write-text "/in/jail" ''
+            this file is in the jail
+          '')
+        ])
+      |]
+        `shouldOutput` unindent
+          [i|
+            this file is in the jail
+            original
+          |]
+
+    it "works for jailed packages" $ do
+      [i|
+        let
+          printArgs = lib.getExe (
+            sh ''
+              printf '(args:'
+              printf ' "%s"' "$@"
+              printf ')'
+            ''
+          );
+          pkgWithMultipleBins = pkgs.symlinkJoin {
+            name = "multi-bin";
+            paths = map (binName:
+              pkgs.writeShellApplication {
+                name = binName;
+                text = ''
+                  echo "in ${binName}: $(${printArgs} "$@")"
+                '';
+              }
+            ) [ "alpha" "beta" ];
+          };
+          jailed = jail.package pkgWithMultipleBins (c: [
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 1 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 1"
+            ''))
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 2 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 2"
+            ''))
+            (c.wrap-entry (entry: ''
+              echo "pre-entry 3 $(${printArgs} "$@")"
+              ${entry}
+              echo "post-entry 3"
+            ''))
+          ]);
+        in
+          sh ''
+            ${jailed}/bin/alpha "foo bar" baz
+            ${jailed}/bin/beta "foo bar" baz
+          ''
+      |]
+        `shouldOutput` unindent
+          [i|
+            pre-entry 3 (args: "foo bar" "baz")
+            pre-entry 2 (args: "foo bar" "baz")
+            pre-entry 1 (args: "foo bar" "baz")
+            in alpha: (args: "foo bar" "baz")
+            post-entry 1
+            post-entry 2
+            post-entry 3
+            pre-entry 3 (args: "foo bar" "baz")
+            pre-entry 2 (args: "foo bar" "baz")
+            pre-entry 1 (args: "foo bar" "baz")
+            in beta: (args: "foo bar" "baz")
+            post-entry 1
+            post-entry 2
+            post-entry 3
+          |]

@@ -8,7 +8,7 @@ jailNixCfg@{
 let
   inherit (pkgs) lib;
 
-  builtinCombinators = (import ./combinators.nix jailNixCfg jail).combinators;
+  builtinCombinators = (import ./combinators.nix jailNixCfg jailExecutable).combinators;
 
   allCombinators = builtinCombinators // additionalCombinators builtinCombinators;
 
@@ -26,13 +26,17 @@ let
     else
       throw "Unknown combinator type ${t}. Must be a function, list, or null";
 
-  jail =
-    name: exe: permissions:
+  buildJail =
+    {
+      name,
+      entry,
+      permissions,
+    }:
     let
       initialState = {
         name = name;
         cmd = lib.getExe bubblewrapPackage;
-        entry = if builtins.typeOf exe == "string" then lib.escapeShellArg exe else lib.getExe exe;
+        entry = entry;
         argv = "\"$@\"";
         runtime = "";
         newSession = true;
@@ -113,27 +117,91 @@ let
             runtimeInputs = [ pkgs.coreutils ];
           }
         )
-
-        # Add additional properties on the jailed derivation
-        (
-          jailed:
-          jailed
-          # forward man pages
-          // lib.optionalAttrs (exe ? man) { inherit (exe) man; }
-
-          # forward `shellPath`
-          // lib.optionalAttrs (exe ? shellPath) { inherit (exe) shellPath; }
-
-          # forward `override`
-          // lib.optionalAttrs (exe ? override) {
-            override = overrideFn: jail name (exe.override overrideFn) permissions;
-          }
-        )
       ]
     );
+
+  forwardPropsToJailedDrv =
+    {
+      originalPkg,
+      jailedPkg,
+      override,
+      forwardMainProgram ? false,
+    }:
+    jailedPkg
+    # forward man pages
+    // lib.optionalAttrs (originalPkg ? man) { inherit (originalPkg) man; }
+
+    # forward `shellPath`
+    // lib.optionalAttrs (originalPkg ? shellPath) { inherit (originalPkg) shellPath; }
+
+    # forward `override`
+    // lib.optionalAttrs (originalPkg ? override) { inherit override; }
+
+    # forward `meta.mainProgram`
+    // lib.optionalAttrs (forwardMainProgram && originalPkg ? meta.mainProgram) {
+      meta = jailedPkg.meta // {
+        mainProgram = originalPkg.meta.mainProgram;
+      };
+    };
+
+  jailExecutable =
+    name: strOrPkg: permissions:
+    if builtins.typeOf strOrPkg == "string" then
+      buildJail {
+        inherit name permissions;
+        entry = lib.escapeShellArg strOrPkg;
+      }
+    else
+      forwardPropsToJailedDrv {
+        originalPkg = strOrPkg;
+        jailedPkg = buildJail {
+          inherit name permissions;
+          entry = lib.getExe strOrPkg;
+        };
+        override = overrideArg: jailExecutable name (strOrPkg.override overrideArg) permissions;
+      };
+
+  jailPackage =
+    pkg: permissions:
+    let
+      pkgName = lib.getName pkg;
+      pkgBinOutput = lib.getBin pkg;
+      jailed = buildJail {
+        name = "${pkgName}-jailed";
+        entry = ''${pkgBinOutput}/bin/"$JAIL_NIX_ENTRY_NAME"'';
+        inherit permissions;
+      };
+    in
+    forwardPropsToJailedDrv {
+      originalPkg = pkg;
+      jailedPkg = pkgs.runCommand pkg.name { nativeBuildInputs = [ pkgs.makeShellWrapper ]; } ''
+        shopt -s nullglob
+
+        # generate wrappers for each bin
+        bins=(${pkgBinOutput}/bin/*)
+        if ! (( ''${#bins[@]} )); then
+          echo "jail.package: ${pkgName} has no binaries in ${pkgBinOutput}" >&2
+          exit 1
+        fi
+        for bin in "''${bins[@]}"; do
+          name=$(basename "$bin")
+          makeWrapper ${lib.getExe jailed} "$out/bin/$name" --set JAIL_NIX_ENTRY_NAME "$name"
+        done
+
+        # link man pages
+        if [ -d ${pkgBinOutput}/share/man ]; then
+          mkdir -p "$out/share"
+          ln -s ${pkgBinOutput}/share/man "$out/share/man"
+        fi
+      '';
+      override = overrideArg: jailPackage (pkg.override overrideArg) permissions;
+      forwardMainProgram = true;
+    };
 
 in
 {
   combinators = allCombinators;
-  __functor = _: jail;
+  exe = jailExecutable;
+  package = jailPackage;
+  __functor = _: jailExecutable;
 }
