@@ -1,1 +1,5 @@
-_: { lib = import ./lib; }
+_:
+let
+  lib = import ./lib;
+in
+lib // { inherit lib; }
