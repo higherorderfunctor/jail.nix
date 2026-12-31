@@ -26,7 +26,7 @@ in
         name: opts:
         let
           unjailed = prev.${name};
-          jailed = jail name unjailed opts;
+          jailed = jail.package unjailed opts;
         in
         jailed // { inherit jailed unjailed; }
       );
